@@ -87,8 +87,17 @@ function message(s,bad=false){$('status').textContent=s;$('status').className='s
 const validBar=c=>[c.t,c.o,c.h,c.l,c.c].every(Number.isFinite)&&c.o>0&&c.c>0&&c.l>0&&c.h>=Math.max(c.o,c.c,c.l)&&c.l<=Math.min(c.o,c.c);
 function normalize(c){return c.filter(validBar).sort((a,b)=>a.t-b.t).filter((v,i,a)=>i===0||v.t!==a[i-1].t)}
 async function getJSON(url){let controller=new AbortController(),handle=setTimeout(()=>controller.abort(),12000);try{let response=await fetch(url,{signal:controller.signal,cache:'no-store',headers:{'Accept':'application/json'}});if(!response.ok)throw Error('HTTP '+response.status);return await response.json()}finally{clearTimeout(handle)}}
-async function getCandles(cfg){if(cfg.kind==='spot'){let j=await getJSON('https://api.kraken.com/0/public/OHLC?pair='+encodeURIComponent(cfg.symbol)+'&interval='+cfg.tf);if(j.error?.length)throw Error(j.error.join('; '));let key=Object.keys(j.result||{}).find(k=>k!=='last');if(!key)throw Error('Pair spot tidak tersedia');return (j.result[key]||[]).map(a=>({t:+a[0]*1000,o:+a[1],h:+a[2],l:+a[3],c:+a[4],v:+a[6]}));}let j=await getJSON(FUTURES_WORKER+'/candles?interval='+encodeURIComponent(cfg.resolution));if(!Array.isArray(j.candles))throw Error('Format candle futures tidak dikenali');if(j.symbol!==cfg.symbol)throw Error('Symbol candle tidak cocok');return j.candles.map(x=>({t:+x.time,o:+x.open,h:+x.high,l:+x.low,c:+x.close,v:+x.volume}));}
-async function getTicker(cfg){if(cfg.kind==='spot'){let j=await getJSON('https://api.kraken.com/0/public/Ticker?pair='+encodeURIComponent(cfg.symbol));if(j.error?.length)throw Error(j.error.join('; '));let a=Object.values(j.result||{})[0];if(!a)throw Error('Ticker spot kosong');return {last:+a.c[0],bid:+a.b[0],ask:+a.a[0]};}let j=await getJSON(FUTURES_WORKER+'/ticker');let a=j.ticker;if(j.symbol!==cfg.symbol)throw Error('Symbol mismatch dari Worker');if(!a)throw Error('Kontrak futures '+cfg.symbol+' tidak ditemukan di Worker');let last=Number(a.last),bid=Number(a.bid),ask=Number(a.ask);if(!Number.isFinite(last)||last<=0)throw Error('Harga futures tidak tersedia');return {last,bid,ask};}
+async function liveFutures(kind){
+ const d=await getJSON('https://fmy01-market-relay.vercel.app/api/market?kind='+encodeURIComponent(kind));
+ if(d.ok!==true||d.symbol!=='PF_XBTUSD'||!Number.isFinite(d.at)||Math.abs(Date.now()-d.at)>120000)throw Error('Data relay tidak valid atau kedaluwarsa');
+ if(kind==='ticker'){
+  const t=d.ticker,age=Date.now()-Date.parse(t?.lastTime);
+  if(t?.symbol!==d.symbol||t.suspended||!(age>=-30000&&age<120000)||![t.last,t.bid,t.ask].every(n=>Number.isFinite(+n)&&+n>0)||+t.bid>+t.ask)throw Error('Ticker Kraken tidak valid');
+ }
+ return d;
+}
+async function getCandles(cfg){if(cfg.kind==='spot'){let j=await getJSON('https://api.kraken.com/0/public/OHLC?pair='+encodeURIComponent(cfg.symbol)+'&interval='+cfg.tf);if(j.error?.length)throw Error(j.error.join('; '));let key=Object.keys(j.result||{}).find(k=>k!=='last');if(!key)throw Error('Pair spot tidak tersedia');return (j.result[key]||[]).map(a=>({t:+a[0]*1000,o:+a[1],h:+a[2],l:+a[3],c:+a[4],v:+a[6]}));}let j=await liveFutures(cfg.resolution);if(!Array.isArray(j.candles))throw Error('Format candle futures tidak dikenali');if(j.symbol!==cfg.symbol)throw Error('Symbol candle tidak cocok');return j.candles.map(x=>({t:+x.time,o:+x.open,h:+x.high,l:+x.low,c:+x.close,v:+x.volume}));}
+async function getTicker(cfg){if(cfg.kind==='spot'){let j=await getJSON('https://api.kraken.com/0/public/Ticker?pair='+encodeURIComponent(cfg.symbol));if(j.error?.length)throw Error(j.error.join('; '));let a=Object.values(j.result||{})[0];if(!a)throw Error('Ticker spot kosong');return {last:+a.c[0],bid:+a.b[0],ask:+a.a[0]};}let j=await liveFutures('ticker');let a=j.ticker;if(j.symbol!==cfg.symbol)throw Error('Symbol mismatch dari Worker');if(!a)throw Error('Kontrak futures '+cfg.symbol+' tidak ditemukan di Worker');let last=Number(a.last),bid=Number(a.bid),ask=Number(a.ask);if(!Number.isFinite(last)||last<=0)throw Error('Harga futures tidak tersedia');return {last,bid,ask};}
 function ema(a,n){let out=Array(a.length).fill(null),k=2/(n+1),sum=0;for(let i=0;i<a.length;i++){sum+=a[i];if(i===n-1)out[i]=sum/n;else if(i>=n)out[i]=a[i]*k+out[i-1]*(1-k)}return out}
 function rsi(a,n=14){let o=Array(a.length).fill(null),up=0,dn=0;if(a.length<n+1)return o;for(let i=1;i<=n;i++){let v=a[i]-a[i-1];up+=Math.max(v,0);dn+=Math.max(-v,0)}up/=n;dn/=n;o[n]=dn===0?100:100-100/(1+up/dn);for(let i=n+1;i<a.length;i++){let v=a[i]-a[i-1];up=(up*(n-1)+Math.max(v,0))/n;dn=(dn*(n-1)+Math.max(-v,0))/n;o[i]=dn===0?100:100-100/(1+up/dn)}return o}
 function atr(a,n=14){let o=Array(a.length).fill(null),tr=a.map((c,i)=>i?Math.max(c.h-c.l,Math.abs(c.h-a[i-1].c),Math.abs(c.l-a[i-1].c)):c.h-c.l);if(a.length<n)return o;let v=tr.slice(0,n).reduce((s,x)=>s+x,0)/n;o[n-1]=v;for(let i=n;i<a.length;i++){v=(v*(n-1)+tr[i])/n;o[i]=v}return o}
@@ -105,7 +114,7 @@ async function load(){
   let errors=[],now=Date.now();
   if(ohlc.status==='fulfilled'){
    let normalized=normalize(ohlc.value),start=Math.floor(now/(cfg.tf*60000))*(cfg.tf*60000);
-   bars=normalized.filter(b=>b.t<start);dataset=cfg.kind.toUpperCase()+' KRAKEN';datasetKey=cfg.key;
+   bars=normalized.filter(b=>b.t<start);dataset=cfg.kind.toUpperCase()+' KRAKEN'+(cfg.kind==='futures'?' via Vercel':'');datasetKey=cfg.key;
    candleAt=now;lastFetched=now;
    if(bars.length<55)errors.push('Data candle kurang dari 55');
    if(bars.length&&now-(bars.at(-1).t+cfg.tf*60000)>cfg.tf*60000*2){errors.push('Candle utama basi');bars=[];analysis=null;clearAnalysis()}
@@ -532,8 +541,7 @@ $('histPdf').onclick=fmyHistoryReportPdf;
   if(fetchBusy)return;fetchBusy=true;autoPhase='ANALYZING';autoError='';autoLastAttempt=Date.now();autoUi();
   try{
    if(config().key!=='futures:PF_XBTUSD'||config().tf!==60||datasetKey!==config().key||!confirmOK)throw Error('Pilih Futures PF_XBTUSD dan timeframe 1H; muat data terlebih dahulu');
-   const resp=await fetch(FUTURES_WORKER+'/candles?interval=15m',{cache:'no-store'});if(!resp.ok)throw Error('Candle 15M HTTP '+resp.status);
-   const j=await resp.json(),raw=j.candles||[];
+   const j=await liveFutures('15m'),raw=j.candles||[];
    const q=normalize(raw.map(x=>({t:Number(x.time)<1e12?Number(x.time)*1000:Number(x.time),o:Number(x.open),h:Number(x.high),l:Number(x.low),c:Number(x.close),v:Number(x.volume)})));
    const fifteen=q.filter(x=>x.t+900000<=Date.now()-10000);
    if(fifteen.length<60)throw Error('Candle 15M kurang dari 60');
