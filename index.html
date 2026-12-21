@@ -20,7 +20,7 @@
 @keyframes fmyAppear{from{opacity:.5;transform:translateY(3px)}to{opacity:1;transform:none}}
 @media(max-width:650px){.fmy-tabs{display:grid;grid-template-columns:1fr;gap:7px}.fmy-tab{width:100%;text-align:left;padding:12px}}
 </style></head><body><header><div class="bar"><div><h1>FMY<b>01</b> <span style="font-size:12px;color:#a4bad2">/ V5.1 · PAPER TRADING TERMINAL</span></h1><small>MARKET DATA · RULE-BASED SIGNAL · PAPER ONLY</small></div><div class="flex"><div class="field"><label>Market &amp; Pair</label><select id="market"><option value="spot:XBTUSD">SPOT · BTC/USD (XBTUSD)</option><option value="spot:ETHUSD">SPOT · ETH/USD</option><option value="spot:SOLUSD">SPOT · SOL/USD</option><option selected="" value="futures:PF_XBTUSD">FUTURES · BTC/USD Perpetual Linear (PF_XBTUSD)</option></select></div><div class="field"><label>Timeframe</label><select id="tf"><option value="15">15m</option><option selected="" value="60">1H</option><option value="240">4H</option></select></div><button class="primary" id="fetch">↻ Muat data</button><span class="chip" id="health">BELUM TERHUBUNG</span></div></div></header>
-<main><div class="notice">⚠️ PAPER TRADING ONLY — tidak mengeksekusi order di exchange. Worker Cloudflare memindai pasar secara terjadwal ketika Auto Scan server ON. Fitur order dan jurnal lokal browser tetap terpisah; fitur lokal berhenti memantau saat halaman ditutup. Sinyal WAIT bukan gangguan koneksi.</div><nav aria-label="Navigasi utama FMY01" class="fmy-tabs" id="fmyTabs"><button aria-controls="page-terminal" aria-selected="true" class="fmy-tab active" data-tab="terminal" id="tab-terminal" role="tab" type="button">📈 Trading Terminal</button><button aria-controls="page-journal" aria-selected="false" class="fmy-tab" data-tab="journal" id="tab-journal" role="tab" type="button">📋 Monitoring &amp; Journal</button><button aria-controls="page-research" aria-selected="false" class="fmy-tab" data-tab="research" id="tab-research" role="tab" type="button">🧪 Research &amp; Backtest</button></nav><section aria-labelledby="tab-terminal" class="fmy-page" id="page-terminal" role="tabpanel"><p class="fmy-tab-intro">Analisis BTC &amp; kondisi pasar — status dari server adalah rujukan untuk notifikasi otomatis.</p><div class="between"><div><div class="status" id="status">Menyiapkan sumber pasar…</div><div class="status" id="alert"></div></div><div class="actions"><button id="csvbtn">Impor CSV</button><input accept=".csv,text/csv" hidden="" id="csv" type="file"/><button id="export">Ekspor jurnal</button></div></div><div class="metrics"><div class="metric"><small>LIVE LAST / TICKER</small><strong id="tickerPrice">—</strong><small id="tickerTime">Belum ada ticker</small></div><div class="metric"><small>CLOSED CANDLE</small><strong id="closePrice">—</strong><small id="candleTime">Belum ada candle</small></div><div class="metric"><small>TREND EMA20 / EMA50</small><strong id="trend">—</strong><small id="emas">—</small></div><div class="metric"><small>RSI14 · ATR14</small><strong id="rsiatr">—</strong><small id="source">—</small></div></div><div class="columns"><div class="panel"><div class="between"><h2>MARKET CHART</h2><span class="tag" id="series">—</span></div><div class="chart"><canvas id="chart" style="width:100%;height:100%"></canvas></div><p class="note">Grafik menampilkan candle yang sudah ditutup. Ticker di atas berasal dari permintaan data terpisah. Timestamp candle menunjukkan awal interval, dalam WIB.</p></div><div class="panel"><div class="between"><h2>DECISION ENGINE</h2><span class="tag">RULE BASED</span></div><small>Layer A (tren) + B (struktur) + C (ADX/volume) + Risk Gate</small><div class="signal yellow" id="signal">WAIT</div><div class="mini" style="margin:7px 0"><small>Confidence Score (bukan peluang menang)</small><strong id="mainConfidence">—</strong></div><p class="note" id="reason">Menunggu data.</p><div class="info"><div><label>Entry referensi</label><strong id="entry">—</strong></div><div><label>Stop loss</label><strong id="sl">—</strong></div><div><label>Take profit</label><strong id="tp">—</strong></div><div><label>Risk : Reward</label><strong>1 : 2</strong></div></div><p class="note">Bukan prediksi kepastian. WAIT dapat menjadi pilihan terbaik. Skor bukan probabilitas menang. Konfirmasi 4H hanya dari candle yang sudah ditutup.</p></div></div><section class="panel v4panel" id="v4panel"><div class="between"><h2>FMY01 V5 · SMART QUANT ENGINE · ANALISIS LOKAL</h2><span class="tag">RULE BASED · PAPER ONLY</span></div><p class="note">Konfirmasi tren menggunakan candle 4H yang sudah selesai. Skor adalah aturan heuristik, <b>bukan</b> probabilitas menang. Jika data 4H tidak tersedia, sinyal otomatis WAIT.</p><div class="v4grid"><div class="mini"><small>Konfirmasi 4H</small><strong id="v4trend">Menunggu data</strong></div><div class="mini"><small>Confidence Score (kesesuaian aturan)</small><strong id="v4score">—</strong></div><div class="mini"><small>Keputusan terfilter</small><strong id="v4decision">WAIT</strong></div><div class="mini"><small>Status 4H</small><strong id="v4fresh">—</strong></div></div><hr style="border:0;border-top:1px solid var(--stroke);margin:18px 0"/><h2>RISK CALCULATOR · SIMULASI</h2><div class="v4row"><div><label>Modal simulasi (USD)</label><input id="v4capital" min="10" step="50" type="number" value="1000"/></div><div><label>Risiko (%) / posisi</label><input id="v4risk" max="3" min="0.1" step="0.1" type="number" value="0.5"/></div><div><label>Max nominal posisi / modal (×)</label><input id="v4max" max="1" min="0.1" step="0.1" type="number" value="1"/></div></div><div class="v4grid"><div class="mini"><small>Entry estimasi (bid/ask)</small><strong id="v4entry">—</strong></div><div class="mini"><small>SL / TP</small><strong id="v4stops">—</strong></div><div class="mini"><small>Jumlah BTC (simulasi spot-equivalent)</small><strong id="v4qty">—</strong></div><div class="mini"><small>Perkiraan rugi di SL termasuk biaya</small><strong id="v4loss">—</strong></div></div><p class="v4warning" id="v4explain">Menunggu data. Tanpa asumsi leverage, margin, likuidasi, dan funding; jangan gunakan nominal ini sebagai ukuran kontrak futures nyata.</p></section><section class="panel fmy-local-panel" id="v5module"><div class="between"><h2>V5 · ANALISIS ENTRY 4H → 1H → 15M (LOKAL)</h2><span class="tag">PAPER ONLY · LOKAL</span></div><p class="note">Harga rencana entry berasal dari analisis dan trigger candle <b>15 menit yang sudah ditutup</b>. Paper LIMIT harus PENDING dulu; posisi OPEN hanya saat harga simulasi memenuhi kondisi fill. Status di sini disimpan di browser ini saja; <b>ketika tab tertutup pemantauan berhenti dan pergerakan intrabar mungkin terlewat</b>. Belum terhubung otomatis dengan Telegram/Worker.</p><div aria-live="polite" id="v5MonitorBox" style="border:1px solid var(--stroke);border-radius:12px;padding:13px;background:#0c1e30;margin:12px 0">
+<main><div class="notice">⚠️ PAPER TRADING ONLY — tidak mengeksekusi order di exchange. Worker Cloudflare memindai pasar secara terjadwal ketika Auto Scan server ON. Fitur order dan jurnal lokal browser tetap terpisah; fitur lokal berhenti memantau saat halaman ditutup. Sinyal WAIT bukan gangguan koneksi.</div><nav aria-label="Navigasi utama FMY01" class="fmy-tabs" id="fmyTabs"><button aria-controls="page-terminal" aria-selected="true" class="fmy-tab active" data-tab="terminal" id="tab-terminal" role="tab" type="button">📈 Trading Terminal</button><button aria-controls="page-journal" aria-selected="false" class="fmy-tab" data-tab="journal" id="tab-journal" role="tab" type="button">📋 Monitoring &amp; Journal</button><button aria-controls="page-research" aria-selected="false" class="fmy-tab" data-tab="research" id="tab-research" role="tab" type="button">🧪 Research &amp; Backtest</button></nav><section aria-labelledby="tab-terminal" class="fmy-page" id="page-terminal" role="tabpanel"><p class="fmy-tab-intro">Analisis BTC &amp; kondisi pasar — status dari server adalah rujukan untuk notifikasi otomatis.</p><div class="between"><div><div class="status" id="status">Menyiapkan sumber pasar…</div><div class="status" id="alert"></div></div><div class="actions"><button id="csvbtn">Impor CSV</button><input accept=".csv,text/csv" hidden="" id="csv" type="file"/><button id="export">Ekspor jurnal</button></div></div><div class="metrics"><div class="metric"><small>LIVE LAST / TICKER</small><strong id="tickerPrice">—</strong><small id="tickerTime">Belum ada ticker</small></div><div class="metric"><small>CLOSED CANDLE</small><strong id="closePrice">—</strong><small id="candleTime">Belum ada candle</small></div><div class="metric"><small>TREND EMA20 / EMA50</small><strong id="trend">—</strong><small id="emas">—</small></div><div class="metric"><small>RSI14 · ATR14</small><strong id="rsiatr">—</strong><small id="source">—</small></div></div><div class="columns"><div class="panel"><div class="between"><h2>MARKET CHART</h2><span class="tag" id="series">—</span></div><div class="chart"><canvas id="chart" style="width:100%;height:100%"></canvas></div><p class="note">Grafik menampilkan candle yang sudah ditutup. Ticker di atas berasal dari permintaan data terpisah. Timestamp candle menunjukkan awal interval, dalam WIB.</p></div><div class="panel"><div class="between"><h2>ARAH AWAL · BELUM FINAL</h2><span class="tag">RULE BASED</span></div><small>Lihat keputusan akhir 4H/1H/15M sebelum membuat order. Layer A (tren) + B (struktur) + C (ADX/volume) + Risk Gate</small><div class="signal yellow" id="signal">WAIT</div><div class="mini" style="margin:7px 0"><small>Confidence Score (bukan peluang menang)</small><strong id="mainConfidence">—</strong></div><p class="note" id="reason">Menunggu data.</p><div class="info"><div><label>Entry referensi</label><strong id="entry">—</strong></div><div><label>Stop loss</label><strong id="sl">—</strong></div><div><label>Take profit</label><strong id="tp">—</strong></div><div><label>Risk : Reward</label><strong>1 : 2</strong></div></div><p class="note">Bukan prediksi kepastian. WAIT dapat menjadi pilihan terbaik. Skor bukan probabilitas menang. Konfirmasi 4H hanya dari candle yang sudah ditutup.</p></div></div><section class="panel v4panel" id="v4panel"><div class="between"><h2>FMY01 V5 · SMART QUANT ENGINE · ANALISIS LOKAL</h2><span class="tag">RULE BASED · PAPER ONLY</span></div><p class="note">Konfirmasi tren menggunakan candle 4H yang sudah selesai. Skor adalah aturan heuristik, <b>bukan</b> probabilitas menang. Jika data 4H tidak tersedia, sinyal otomatis WAIT.</p><div class="v4grid"><div class="mini"><small>Konfirmasi 4H</small><strong id="v4trend">Menunggu data</strong></div><div class="mini"><small>Confidence Score (kesesuaian aturan)</small><strong id="v4score">—</strong></div><div class="mini"><small>Keputusan terfilter</small><strong id="v4decision">WAIT</strong></div><div class="mini"><small>Status 4H</small><strong id="v4fresh">—</strong></div></div><hr style="border:0;border-top:1px solid var(--stroke);margin:18px 0"/><h2>RISK CALCULATOR · SIMULASI</h2><div class="v4row"><div><label>Modal simulasi (USD)</label><input id="v4capital" min="10" step="50" type="number" value="1000"/></div><div><label>Risiko (%) / posisi</label><input id="v4risk" max="3" min="0.1" step="0.1" type="number" value="0.5"/></div><div><label>Max nominal posisi / modal (×)</label><input id="v4max" max="1" min="0.1" step="0.1" type="number" value="1"/></div></div><div class="v4grid"><div class="mini"><small>Entry estimasi (bid/ask)</small><strong id="v4entry">—</strong></div><div class="mini"><small>SL / TP</small><strong id="v4stops">—</strong></div><div class="mini"><small>Jumlah BTC (simulasi spot-equivalent)</small><strong id="v4qty">—</strong></div><div class="mini"><small>Perkiraan rugi di SL termasuk biaya</small><strong id="v4loss">—</strong></div></div><p class="v4warning" id="v4explain">Menunggu data. Tanpa asumsi leverage, margin, likuidasi, dan funding; jangan gunakan nominal ini sebagai ukuran kontrak futures nyata.</p></section><section class="panel fmy-local-panel" id="v5module"><div class="between"><h2>V5 · ANALISIS ENTRY 4H → 1H → 15M (LOKAL)</h2><span class="tag">PAPER ONLY · LOKAL</span></div><p class="note">Harga rencana entry berasal dari analisis dan trigger candle <b>15 menit yang sudah ditutup</b>. Paper LIMIT harus PENDING dulu; posisi OPEN hanya saat harga simulasi memenuhi kondisi fill. Status di sini disimpan di browser ini saja; <b>ketika tab tertutup pemantauan berhenti dan pergerakan intrabar mungkin terlewat</b>. Belum terhubung otomatis dengan Telegram/Worker.</p><div aria-live="polite" id="v5MonitorBox" style="border:1px solid var(--stroke);border-radius:12px;padding:13px;background:#0c1e30;margin:12px 0">
 <div class="between"><div><strong>◉ AUTO SCAN 15M · LOKAL</strong><p class="note" style="margin:4px 0">Mencari setup otomatis hanya ketika dashboard terbuka. Tidak membuat paper order tanpa konfirmasi.</p></div><button aria-pressed="false" class="primary" id="v5AutoToggle" type="button">AKTIFKAN AUTO SCAN</button></div>
 <div class="v4grid" style="margin-top:11px">
 <div class="mini"><small>Status mesin</small><strong id="v5AutoStatus" role="status">OFF — DIJEDA</strong></div>
@@ -34,10 +34,13 @@
 <div class="mini"><small>Confidence (skor aturan)</small><strong id="v5Score">—</strong></div>
 <div class="mini"><small>Market Regime (indikatif)</small><strong id="v5Regime">—</strong></div>
 <div class="mini"><small>Trigger 15M</small><strong id="v5Trigger">—</strong></div>
-</div><p class="status" id="v5Why">Ambil candle 15M untuk menghitung entry.</p><div class="v4grid">
-<div class="mini"><small>Entry LIMIT analisis</small><strong id="v5Entry">—</strong></div>
-<div class="mini"><small>Stop Loss simulasi</small><strong id="v5SL">—</strong></div>
-<div class="mini"><small>Take Profit simulasi</small><strong id="v5TP">—</strong></div>
+</div><p class="status" id="v5Why">Ambil candle 15M untuk menghitung entry.</p>
+<div id="checks52" style="line-height:1.65;padding:12px;background:#0b1929;border-radius:12px"></div>
+<p id="gate52" class="status"></p><small>Simulasi lokal · PF_XBTUSD · USD · Salin angka tanpa simbol atau pemisah ribuan</small>
+<p id="note52" role="status" style="color:#65e6cd"></p><div class="v4grid">
+<div class="mini"><small>Entry LIMIT analisis</small><strong id="v5Entry">—</strong><button type="button" id="copyEntry" disabled style="margin-top:8px;min-height:44px;width:100%;padding:6px">Salin Entry</button></div>
+<div class="mini"><small>Stop Loss simulasi</small><strong id="v5SL">—</strong><button type="button" id="copySL" disabled style="margin-top:8px;min-height:44px;width:100%;padding:6px">Salin SL</button></div>
+<div class="mini"><small>Take Profit simulasi</small><strong id="v5TP">—</strong><button type="button" id="copyTP" disabled style="margin-top:8px;min-height:44px;width:100%;padding:6px">Salin TP</button></div>
 <div class="mini"><small>R:R sebelum biaya</small><strong id="v5RR">—</strong></div>
 </div><div class="actions" style="margin-top:12px"><button class="primary" id="v5Check">↻ Analisis Entry 15M</button></div></section></section><section aria-labelledby="tab-journal" class="fmy-page" hidden="" id="page-journal" role="tabpanel"><p class="fmy-tab-intro">Pantau Worker Cloudflare dan jurnal simulasi. Jurnal SERVER dan jurnal LOKAL tidak otomatis sinkron.</p><section class="panel" id="v5serverPanel" style="border-color:#1e8d9a;margin:14px 0">
 <div class="between"><h2>☁ V5 FINAL · SERVER MONITOR (SUMBER UTAMA)</h2><span class="tag">CLOUDFLARE · PAPER ONLY</span></div>
@@ -446,7 +449,7 @@ $('histPdf').onclick=fmyHistoryReportPdf;
  const pivots=(arr,dir)=>{let a=[];for(let j=2;j<arr.length-2;j++){let p=arr[j],l=dir==='HIGH'?p.h:p.l;if([arr[j-2],arr[j-1],arr[j+1],arr[j+2]].every(x=>dir==='HIGH'?l>x.h:l<x.l))a.push(l)}return a};
  const nearest=(values,price,side)=>values.filter(x=>Number.isFinite(x)&&(side==='ABOVE'?x>price:x<price)).sort((a,b)=>Math.abs(a-price)-Math.abs(b-price))[0];
  function makeDecision(h15,h1,h4){
-  const w=(why,score=0,candidate='WAIT',regime='—')=>({side:'WAIT',why,score,candidate,regime});
+  const trace={};const w=(why,score=0,candidate='WAIT',regime='—')=>({trace,side:'WAIT',why,score,candidate,regime});
   if(h15.length<60||h1.length<85||h4.length<60)return w('Data candle tertutup tidak cukup');
   const last15=h15.at(-1),cut=last15.t+900000;
   if(Date.now()-cut>40*60000)return w('Candle 15M sudah basi; refresh data');
@@ -458,10 +461,12 @@ $('histPdf').onclick=fmyHistoryReportPdf;
   let regime=adx<18?'SIDEWAYS':adx<24?'TRANSISI':'TRENDING';
   if(v/a1.at(-1).c>.045)regime='VOLATILITAS TINGGI';
   const base=fmyEvaluate(a1,a4,k,'B',{one,four:fmyIndicators(a4)});
+  trace.base=base.side;trace.aligned=base.checks?.aligned;
   if(base.side==='WAIT')return w('Setup 1H belum lolos: '+base.why,Math.max(0,base.score||0),base.candidate||'WAIT',regime);
   const side=base.side,sg=side==='LONG'?1:-1;
   const fifteen=fmyIndicators(h15),i=h15.length-1,x=h15[i],prev=h15[i-1],e=fifteen.e20[i],r=fifteen.rsi[i],atr15=fifteen.atr[i];
   if(![e,r,atr15].every(Number.isFinite)||atr15<=0)return w('Indikator 15M tidak siap',base.score,side,regime);
+  trace.tests=[(x.c-x.o)*sg>0,(x.c-e)*sg>0,(x.c-prev.c)*sg>0];
   const candleConfirmed=(side==='LONG'?x.c>x.o&&x.c>e&&x.c>prev.c:x.c<x.o&&x.c<e&&x.c<prev.c);
   const score=Math.min(100,Math.round((base.score||0)*.75+(candleConfirmed?15:0)+(r>=40&&r<=65?10:4)));
   if(regime==='VOLATILITAS TINGGI'||regime==='SIDEWAYS')return w('Regime '+regime+': entry tren ditahan',score,side,regime);
@@ -474,7 +479,7 @@ $('histPdf').onclick=fmyHistoryReportPdf;
   if(Number.isFinite(obstacle)&&sg*(obstacle-entry)>0&&sg*(obstacle-entry)<dist*1.5)return w('TP berpotensi terhalang pivot S/R sebelum 1.5R',score,side,regime);
   if(side==='LONG'&&!(sl<entry&&entry<tp)||side==='SHORT'&&!(tp<entry&&entry<sl))return w('Level order tidak valid',score,side,regime);
   const id=side+':'+last15.t+':'+entry.toFixed(2);
-  return {side,candidate:side,score,regime,entry,sl,tp,rr:2,at:cut,id,why:'Setup 1H + konfirmasi 4H + trigger 15M; LIMIT pullback; pemeriksaan pivot S/R sederhana.'};
+  return {trace,side,candidate:side,score,regime,entry,sl,tp,rr:2,at:cut,id,why:'Setup 1H + konfirmasi 4H + trigger 15M; LIMIT pullback; pemeriksaan pivot S/R sederhana.'};
  }
  function scanSlot(t=Date.now()){return Math.floor((t-20000)/(15*60000))} // 20s after each candle boundary
  function autoUi(){
@@ -550,7 +555,7 @@ $('histPdf').onclick=fmyHistoryReportPdf;
    msg('v5Why',proposal.why);msg('v5Entry',fmt(proposal.entry));msg('v5SL',fmt(proposal.sl));msg('v5TP',fmt(proposal.tp));msg('v5RR',proposal.rr?'1 : '+proposal.rr:'—');
    lastEvaluation=Date.now();autoLastOk=lastEvaluation;autoPhase='MONITORING';autoCandleSlot=scanSlot();
   }catch(err){proposal=null;autoPhase='ERROR';autoError=String(err.message||err);autoCandleSlot=-1;msg('v5Decision','WAIT');msg('v5Score','—');msg('v5Regime','—');msg('v5Trigger','—');msg('v5Why','Tidak siap: '+err.message);msg('v5Entry','—');msg('v5SL','—');msg('v5TP','—');msg('v5RR','—');}
-  finally{fetchBusy=false;autoUi()}
+  finally{fetchBusy=false;autoUi();refresh52()}
  }
  function place(){
   if(ledger.order)return alert('Sudah ada order V5 PENDING/OPEN');
@@ -581,6 +586,49 @@ $('histPdf').onclick=fmyHistoryReportPdf;
   const checks=[['SL SHORT di atas entry',sample.sl>sample.entry],['TP SHORT di bawah entry',sample.tp<sample.entry],['SHORT tidak fill di bid 99',!(99>=sample.entry)],['SHORT fill di bid 101',price>=sample.entry],['Loss tidak termasuk pending',!sample.pnl],['WAIT tidak dapat membuat rencana tanpa level',!Number.isFinite(undefined)]];
   msg('v5TestStatus',(checks.every(v=>v[1])?'LULUS':'GAGAL')+' · '+checks.map(v=>v[0]+' '+(v[1]?'OK':'ERROR')).join(' · '));
  }
+ const levels52={Entry:'entry',TP:'tp',SL:'sl'};
+ function ready52(){
+  const p=proposal;
+  if(!p||!['LONG','SHORT'].includes(p.side)||fetchBusy||!quoteOK()||lastMarketKey!==config().key||Date.now()-lastEvaluation>120000||Date.now()<lastEvaluation||!Number.isFinite(p.at)||Date.now()<p.at||Date.now()>=p.at+900000)return false;
+  const [a,b,c]=[p.entry,p.tp,p.sl].map(v=>Number.isFinite(v)&&v>0?Number(v.toFixed(2)):NaN);
+  return p.side==='LONG'?b>a&&a>c:b<a&&a<c;
+ }
+ let previous52;
+ function refresh52(){
+  const p=proposal,t=p?.trace,ok=ready52(),side=t?.base,pass=['LONG','SHORT'].includes(side);
+  if(previous52!==p||!ok)el('note52').textContent='';
+  previous52=p;
+  const rows=['Tren 4H · '+(pass?side:t?.aligned===false?'Tidak searah':'Belum terkonfirmasi'),'Setup 1H · '+(pass?side:'Menunggu')];
+  if(t?.tests){
+   const dir=side==='LONG'?'di atas':'di bawah';
+   ['harga buka','EMA 20','penutupan sebelumnya'].forEach((v,i)=>rows.push((t.tests[i]?'✓ ':'✕ ')+'15M tutup '+dir+' '+v));
+   rows.push('Skor '+p.score+'/100 · minimum 70');
+  }else rows.push('15M · Menunggu data atau setup');
+  el('checks52').style.whiteSpace='pre-line';
+  el('checks52').textContent=rows.join('\n');
+  const state=ok?'FINAL '+p.side+' · Level simulasi siap':!p||p.side==='WAIT'?'WAIT · Salin dan order terkunci':fetchBusy?'Memeriksa data…':'Level kedaluwarsa atau tidak valid · Tekan Analisis Sekarang';
+  el('gate52').textContent=state;
+  el('gate52').style.color=ok?'#65e6cd':'#ffd17a';
+  for(const name in levels52){
+   const b=el('copy'+name); b.disabled=!ok;b.style.opacity=ok?'1':'.48';
+  }
+  el('v5Place').disabled=!ok;
+  el('v5Place').textContent=ok?'+ Buat Paper Order dari Analisis':state;
+ }
+ for(const [name,key] of Object.entries(levels52)){
+  el('copy'+name).onclick=async()=>{
+   if(!ready52())return refresh52();
+   const p=proposal,value=p[key].toFixed(2);
+   try{
+    await navigator.clipboard.writeText(value);
+    if(p===proposal&&ready52())el('note52').textContent=name+' tersalin · '+value;
+   }catch{
+    if(p===proposal&&ready52())window.prompt('Salin '+name+' secara manual',value);
+   }
+  };
+ }
+ refresh52();setInterval(refresh52,1000);
+ document.addEventListener('visibilitychange',refresh52);
  el('v5AutoToggle').onclick=toggleAuto;el('v5Check').onclick=evaluate;el('v5Place').onclick=place;el('v5Cancel').onclick=cancel;el('v5Close').onclick=close;el('v5Csv').onclick=csv;el('v5Pdf').onclick=pdf;el('v5Test').onclick=test;
  setInterval(()=>{if(!document.hidden)reconcile()},3000);
  setInterval(()=>{autoTick().catch(e=>{autoPhase='ERROR';autoError=String(e);autoUi()});autoUi()},10000);
@@ -633,3 +681,4 @@ $('histPdf').onclick=fmyHistoryReportPdf;
  select(location.hash.slice(1),false);
 })();
 </script></body></html>
+
