@@ -78,6 +78,21 @@
 </div></section><div class="foot">FMY01 V5.1 · Dashboard 3 tab · Kraken Spot / Kraken Futures Public API · PAPER ONLY. Monitor server mengikuti Cloudflare Cron, sementara order/jurnal lokal hanya aktif di browser. Tidak ada order bursa. Confidence adalah skor kesesuaian aturan, bukan peluang menang; hasil backtest bukan jaminan profit.</div></main>
 <script>
 'use strict';
+let clockOffset=0, clockCheck=null;
+function marketNow(){return Date.now()+clockOffset}
+function syncMarketClock(){
+ if(!clockCheck)clockCheck=(async()=>{
+  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),5500);
+  try{
+   const start=Date.now();
+   const res=await fetch('./?clock='+crypto.randomUUID(),{method:'HEAD',cache:'no-store',signal:ctrl.signal});
+   const end=Date.now(),stamp=Date.parse(res.headers.get('Date'));
+   if(!res.ok||res.redirected||Number(res.headers.get('Age'))>1||!Number.isFinite(stamp)||end-start>5500||end<start)throw Error('Waktu server belum tersedia');
+   return stamp+500-(start+end)/2;
+  }finally{clearTimeout(timer)}
+ })().finally(()=>{clockCheck=null});
+ return clockCheck;
+}
 const $=id=>document.getElementById(id), money=n=>Number.isFinite(n)?'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—',percentage=n=>Number.isFinite(n)?n.toFixed(2)+'%':'—';
 const timeWIB=ms=>new Date(ms).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',hour12:false,day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const FUTURES_WORKER='https://fmy01-market-api.nusaekanusantara.workers.dev';
@@ -91,10 +106,20 @@ const validBar=c=>[c.t,c.o,c.h,c.l,c.c].every(Number.isFinite)&&c.o>0&&c.c>0&&c.
 function normalize(c){return c.filter(validBar).sort((a,b)=>a.t-b.t).filter((v,i,a)=>i===0||v.t!==a[i-1].t)}
 async function getJSON(url){let controller=new AbortController(),handle=setTimeout(()=>controller.abort(),12000);try{let response=await fetch(url,{signal:controller.signal,cache:'no-store',headers:{'Accept':'application/json'}});if(!response.ok)throw Error('HTTP '+response.status);return await response.json()}finally{clearTimeout(handle)}}
 async function liveFutures(kind){
- const d=await getJSON('https://fmy01-market-relay.vercel.app/api/market?kind='+encodeURIComponent(kind));
- if(d.ok!==true||d.symbol!=='PF_XBTUSD'||!Number.isFinite(d.at)||Math.abs(Date.now()-d.at)>120000)throw Error('Data relay tidak valid atau kedaluwarsa');
+ const url='https://fmy01-market-relay.vercel.app/api/market?kind='+encodeURIComponent(kind);
+ let d=await getJSON(url);
+ const valid=x=>x?.ok===true&&x.symbol==='PF_XBTUSD'&&Number.isFinite(x.at);
+ if(!valid(d)||Math.abs(marketNow()-d.at)>120000){
+  const [retry,offset]=await Promise.all([getJSON(url+'&retry='+crypto.randomUUID()),syncMarketClock().catch(()=>null)]);
+  d=retry;
+  if(!valid(d))throw Error('Respons relay tidak valid. Tekan Muat data.');
+  if(Math.abs(marketNow()-d.at)>120000){
+   if(offset===null||Math.abs(Date.now()+offset-d.at)>120000)throw Error('Selisih waktu relay '+Math.round((marketNow()-d.at)/1000)+' detik. Sinkronkan jam perangkat lalu tekan Muat data.');
+   clockOffset=offset;
+  }
+ }
  if(kind==='ticker'){
-  const t=d.ticker,age=Date.now()-Date.parse(t?.lastTime);
+  const t=d.ticker,age=marketNow()-Date.parse(t?.lastTime);
   if(t?.symbol!==d.symbol||t.suspended||!(age>=-30000&&age<120000)||![t.last,t.bid,t.ask].every(n=>Number.isFinite(+n)&&+n>0)||+t.bid>+t.ask)throw Error('Ticker Kraken tidak valid');
  }
  return d;
@@ -114,7 +139,7 @@ async function load(){
   let hcfg={...cfg,tf:240,resolution:'4h'};
   let [ohlc,quote,trend4h]=await Promise.allSettled([getCandles(cfg),getTicker(cfg),getCandles(hcfg)]);
   if(rid!==requestId)return;
-  let errors=[],now=Date.now();
+  let errors=[],now=marketNow();
   if(ohlc.status==='fulfilled'){
    let normalized=normalize(ohlc.value),start=Math.floor(now/(cfg.tf*60000))*(cfg.tf*60000);
    bars=normalized.filter(b=>b.t<start);dataset=cfg.kind.toUpperCase()+' KRAKEN'+(cfg.kind==='futures'?' via Vercel':'');datasetKey=cfg.key;
@@ -134,27 +159,27 @@ async function load(){
    ticker=quote.value;tickerAt=now;renderTicker();markPaper()
   }else{ticker=null;tickerAt=0;renderTicker();errors.push('Ticker: '+quote.reason.message)}
   updateV4();
-  message(errors.length?errors.join(' | '):'✓ '+dataset+' · '+bars.length+' candle · konfirmasi 4H · '+timeWIB(now)+' WIB',errors.length>0);
+  message(errors.length?errors.join(' | '):'✓ '+dataset+' · '+bars.length+' candle · konfirmasi 4H · '+timeWIB(now)+(clockOffset?' · Jam server':'')+' WIB',errors.length>0);
   $('btStatus').textContent='Data baru dimuat. Jalankan kembali backtest V4.';
  }finally{loading=false;$('fetch').disabled=false;updateHealth();if(queuedReload){queuedReload=false;load().catch(e=>message('Gagal refresh: '+e.message,true))}}
 }
-async function refreshTicker(){if(loading||datasetKey!==config().key||!datasetKey)return;try{let q=await getTicker(config());ticker=q;tickerAt=Date.now();renderTicker();markPaper();updateV4();message('✓ Ticker diperbarui '+timeWIB(tickerAt)+' WIB')}catch(e){lastError=e.message;$('alert').textContent='Ticker gagal diperbarui: '+e.message}updateHealth()}
-function updateHealth(){let age=Date.now()-tickerAt,live=!!ticker&&tickerAt&&age<90000&&datasetKey===config().key;let el=$('health');el.textContent=live?'● TICKER AKTIF':tickerAt?'● TICKER STALE':'● TIDAK ADA TICKER';el.className='chip '+(live?'good':'yellow');$('alert').textContent=live?'Ticker diperoleh '+timeWIB(tickerAt)+' WIB · polling 30 detik ketika tab aktif.':(lastError?'API: '+lastError+' · ':'')+'Harga ticker belum tersedia/terlalu lama; paper order baru dinonaktifkan.'}
+async function refreshTicker(){if(loading||datasetKey!==config().key||!datasetKey)return;try{let q=await getTicker(config());ticker=q;tickerAt=marketNow();renderTicker();markPaper();updateV4();message('✓ Ticker diperbarui '+timeWIB(tickerAt)+' WIB')}catch(e){lastError=e.message;$('alert').textContent='Ticker gagal diperbarui: '+e.message}updateHealth()}
+function updateHealth(){let age=marketNow()-tickerAt,live=!!ticker&&tickerAt&&age<90000&&datasetKey===config().key;let el=$('health');el.textContent=live?'● TICKER AKTIF':tickerAt?'● TICKER STALE':'● TIDAK ADA TICKER';el.className='chip '+(live?'good':'yellow');$('alert').textContent=live?'Ticker diperoleh '+timeWIB(tickerAt)+' WIB · polling 30 detik ketika tab aktif.':(lastError?'API: '+lastError+' · ':'')+'Harga ticker belum tersedia/terlalu lama; paper order baru dinonaktifkan.'}
 function renderTicker(){$('tickerPrice').textContent=ticker?money(ticker.last):'—';$('tickerTime').textContent=ticker?'Diterima '+timeWIB(tickerAt)+' WIB · Bid '+money(ticker.bid)+' / Ask '+money(ticker.ask):'Ticker tidak tersedia';updateHealth()}
 function clearAnalysis(){for(let id of ['closePrice','candleTime','trend','emas','rsiatr','entry','sl','tp'])$(id).textContent='—';$('signal').textContent='WAIT';$('reason').textContent='Data candle belum tersedia.';$('series').textContent='—';}
 function render(){if(!bars.length)return clearAnalysis();let ind=indicators(bars),i=bars.length-1,c=bars[i],side=decision(bars,ind,i);analysis={side,atr:ind.atr[i],entry:c.c};$('closePrice').textContent=money(c.c);$('candleTime').textContent='Mulai '+timeWIB(c.t)+' WIB';$('trend').textContent=ind.e20[i]>ind.e50[i]?'BULLISH':'BEARISH';$('trend').className=ind.e20[i]>ind.e50[i]?'good':'bad';$('emas').textContent='EMA20 '+money(ind.e20[i])+' · EMA50 '+money(ind.e50[i]);$('rsiatr').textContent=(ind.rsi[i]?.toFixed(1)||'—')+' / '+money(ind.atr[i]);$('source').textContent=dataset+' · '+bars.length+' candle';$('signal').textContent=side;$('signal').className='signal '+(side==='WAIT'?'yellow':side==='LONG'?'good':'bad');$('reason').textContent=side==='WAIT'?'EMA, harga dan RSI belum membentuk setup.':side==='LONG'?'EMA20 > EMA50, close > EMA20, RSI 52–70.':'EMA20 < EMA50, close < EMA20, RSI 30–48.';$('entry').textContent=money(c.c);$('sl').textContent=side==='WAIT'?'—':money(c.c+(side==='LONG'?-2:2)*ind.atr[i]);$('tp').textContent=side==='WAIT'?'—':money(c.c+(side==='LONG'?4:-4)*ind.atr[i]);$('series').textContent=config().key+' · '+$('tf').selectedOptions[0].textContent;draw(bars,ind);updateV4()}
 function draw(a,ind){let canvas=$('chart'),box=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1,w=Math.max(310,box.width),h=Math.max(240,box.height);canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);let x=canvas.getContext('2d');x.scale(dpr,dpr);x.clearRect(0,0,w,h);let data=a.slice(-90),offset=a.length-data.length,left=10,right=75,top=12,bottom=28,pw=w-left-right,ph=h-top-bottom,min=Math.min(...data.map(z=>z.l))*.997,max=Math.max(...data.map(z=>z.h))*1.003,X=i=>left+(i+.5)*pw/data.length,Y=n=>top+(max-n)/(max-min||1)*ph;x.font='11px system-ui';for(let i=0;i<5;i++){let yy=top+i*ph/4;x.strokeStyle='#293a4f';x.beginPath();x.moveTo(left,yy);x.lineTo(w-right,yy);x.stroke();x.fillStyle='#95a6bd';x.fillText((max-i*(max-min)/4).toLocaleString('en-US',{maximumFractionDigits:1}),w-right+5,yy+4)}let bw=Math.min(8,Math.max(2,pw/data.length*.65));data.forEach((z,i)=>{x.strokeStyle=x.fillStyle=z.c>=z.o?'#46dcad':'#ff718a';x.beginPath();x.moveTo(X(i),Y(z.l));x.lineTo(X(i),Y(z.h));x.stroke();x.fillRect(X(i)-bw/2,Math.min(Y(z.o),Y(z.c)),bw,Math.max(1,Math.abs(Y(z.o)-Y(z.c))))});for(let [arr,col] of [[ind.e20,'#f5c66d'],[ind.e50,'#49b5ff']]){x.strokeStyle=col;x.lineWidth=2;x.beginPath();let begun=false;data.forEach((z,j)=>{let v=arr[offset+j];if(!Number.isFinite(v))return;if(!begun){x.moveTo(X(j),Y(v));begun=true}else x.lineTo(X(j),Y(v))});x.stroke()}x.fillStyle='#9cacc0';for(let j of [0,Math.floor(data.length/2),data.length-1])x.fillText(new Date(data[j].t).toLocaleDateString('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short'}),X(j),h-5)}
 function model(){let fee=Math.max(0,Number($('fee').value)||0)/100,slip=Math.max(0,Number($('slip').value)||0)/100,risk=Math.min(.05,Math.max(.001,(Number($('risk').value)||1)/100));return {fee,slip,risk}}
 function backtest(){if(bars.length<80){$('btStatus').textContent='Minimal 80 candle historis yang sudah selesai diperlukan.';return}let {fee,slip,risk}=model(),ind=indicators(bars),cash=1000,peak=1000,dd=0,trades=[],pos=null;const finish=(p,exit)=>{let pnl=(p.long?exit-p.entry:p.entry-exit)*p.qty-(p.entry+exit)*p.qty*(fee+slip);cash=Math.max(0,cash+pnl);trades.push(pnl);outcomes.push({pnl,score:pos.score,entryAt:pos.entryAt,exitAt:b.t});peak=Math.max(peak,cash);dd=Math.max(dd,(peak-cash)/peak*100);pos=null};for(let i=51;i<bars.length;i++){let b=bars[i];if(pos){let slHit=pos.long?b.l<=pos.sl:b.h>=pos.sl,tpHit=pos.long?b.h>=pos.tp:b.l<=pos.tp;if(slHit||tpHit)finish(pos,slHit?pos.sl:pos.tp)}if(!pos&&i<bars.length-1&&cash>0){let side=decision(bars,ind,i),dist=ind.atr[i]*2;if(side!=='WAIT'&&dist>0){let next=bars[++i],entry=next.o,long=side==='LONG',qty=Math.min(cash*risk/dist,cash/entry);if(qty>0){pos={long,qty,entry,sl:entry+(long?-dist:dist),tp:entry+(long?dist*2:-dist*2)};let slHit=long?next.l<=pos.sl:next.h>=pos.sl,tpHit=long?next.h>=pos.tp:next.l<=pos.tp;if(slHit||tpHit)finish(pos,slHit?pos.sl:pos.tp)}}}}let profit=trades.filter(v=>v>0).reduce((a,b)=>a+b,0),loss=-trades.filter(v=>v<0).reduce((a,b)=>a+b,0);$('btN').textContent=trades.length;$('btWin').textContent=trades.length?percentage(trades.filter(x=>x>0).length/trades.length*100):'—';$('btNet').textContent=percentage((cash/1000-1)*100);$('btDD').textContent=percentage(dd);$('btPF').textContent=loss?(profit/loss).toFixed(2):profit?'∞':'—';$('btExp').textContent=trades.length?money(trades.reduce((a,b)=>a+b,0)/trades.length):'—';$('btOpen').textContent=pos?'1':'0';$('btBars').textContent=bars.length;$('btStatus').textContent=trades.length<100?'⚠ Hanya '+trades.length+' closed trades. Belum cukup untuk menyimpulkan profitabilitas.':'Hasil historis; tetap perlu out-of-sample, biaya akurat dan paper forward test.';if(dataset.startsWith('CSV'))$('btStatus').textContent+=' Pastikan CSV sesuai market/timeframe.'}
-const activeQuote=()=>ticker&&tickerAt&&Date.now()-tickerAt<90000&&datasetKey===config().key&&dataset.indexOf('CSV')<0;
+const activeQuote=()=>ticker&&tickerAt&&marketNow()-tickerAt<90000&&datasetKey===config().key&&dataset.indexOf('CSV')<0;
 function openPaper(side){
  // Hard gate: never permit a discretionary direction to override the 1H + closed 4H decision.
  const cfg0=config();
  const verified=bars.length>55&&confirmOK&&datasetKey===cfg0.key&&dataset.indexOf('CSV')<0&&cfg0.tf===60;
  const d=verified?v4Signal(bars,indicators(bars),bars.length-1):{side:'WAIT'};
  if(!verified||d.side!==side)return alert('STRATEGY MODE: '+side+' belum memenuhi konfirmasi C / 1H+4H ('+d.side+', score '+(d.score||0)+'%). Jangan paksa entry.');
- if(paper.open)return alert('Sudah ada posisi terbuka.');if(!analysis||!activeQuote())return alert('Ticker live tidak tersedia / data basi. Muat ulang data market terlebih dahulu.');if(!Number.isFinite(analysis.atr)||analysis.atr<=0)return alert('ATR tidak tersedia');let entry=side==='LONG'?(Number.isFinite(ticker.ask)&&ticker.ask>0?ticker.ask:ticker.last):(Number.isFinite(ticker.bid)&&ticker.bid>0?ticker.bid:ticker.last),dist=analysis.atr*2,risk=Math.min(.005,Math.max(.001,(Number($('paperRisk').value)||.5)/100)),qty=Math.min(paper.cash*risk/dist,paper.cash/entry);if(qty<=0)return;let cfg=config();paper.open={market:cfg.key,side,entry,qty,sl:entry+(side==='LONG'?-dist:dist),tp:entry+(side==='LONG'?2*dist:-2*dist),at:Date.now(),lastChecked:tickerAt};save();$('paperStatus').textContent='Simulasi '+side+' dibuka @'+money(entry)+'. Monitoring hanya saat halaman aktif.';markPaper()}
-function closePaper(price,reason='MANUAL',timestamp=Date.now()){let p=paper.open;if(!p)return;let cost=.0009,pnl=(p.side==='LONG'?price-p.entry:p.entry-price)*p.qty-(p.entry+price)*p.qty*cost;paper.cash+=pnl;paper.journal.push({...p,exit:price,pnl,status:reason,closedAt:timestamp});paper.open=null;save();$('paperStatus').textContent='Posisi paper ditutup ('+reason+'), P&L '+money(pnl)}
+ if(paper.open)return alert('Sudah ada posisi terbuka.');if(!analysis||!activeQuote())return alert('Ticker live tidak tersedia / data basi. Muat ulang data market terlebih dahulu.');if(!Number.isFinite(analysis.atr)||analysis.atr<=0)return alert('ATR tidak tersedia');let entry=side==='LONG'?(Number.isFinite(ticker.ask)&&ticker.ask>0?ticker.ask:ticker.last):(Number.isFinite(ticker.bid)&&ticker.bid>0?ticker.bid:ticker.last),dist=analysis.atr*2,risk=Math.min(.005,Math.max(.001,(Number($('paperRisk').value)||.5)/100)),qty=Math.min(paper.cash*risk/dist,paper.cash/entry);if(qty<=0)return;let cfg=config();paper.open={market:cfg.key,side,entry,qty,sl:entry+(side==='LONG'?-dist:dist),tp:entry+(side==='LONG'?2*dist:-2*dist),at:marketNow(),lastChecked:tickerAt};save();$('paperStatus').textContent='Simulasi '+side+' dibuka @'+money(entry)+'. Monitoring hanya saat halaman aktif.';markPaper()}
+function closePaper(price,reason='MANUAL',timestamp=marketNow()){let p=paper.open;if(!p)return;let cost=.0009,pnl=(p.side==='LONG'?price-p.entry:p.entry-price)*p.qty-(p.entry+price)*p.qty*cost;paper.cash+=pnl;paper.journal.push({...p,exit:price,pnl,status:reason,closedAt:timestamp});paper.open=null;save();$('paperStatus').textContent='Posisi paper ditutup ('+reason+'), P&L '+money(pnl)}
 function markPaper(){let p=paper.open,matching=p&&p.market===config().key&&activeQuote(),px=matching?(p.side==='LONG'?(Number.isFinite(ticker.bid)&&ticker.bid>0?ticker.bid:ticker.last):(Number.isFinite(ticker.ask)&&ticker.ask>0?ticker.ask:ticker.last)):NaN;if(matching&&tickerAt>p.lastChecked){p.lastChecked=tickerAt;let sl=p.side==='LONG'?px<=p.sl:px>=p.sl,tp=p.side==='LONG'?px>=p.tp:px<=p.tp;if(sl||tp){closePaper(px,sl?'SL SNAPSHOT':'TP SNAPSHOT',tickerAt);p=null;matching=false}else save()}p=paper.open;matching=p&&p.market===config().key&&activeQuote();px=matching?(p.side==='LONG'?(Number.isFinite(ticker.bid)&&ticker.bid>0?ticker.bid:ticker.last):(Number.isFinite(ticker.ask)&&ticker.ask>0?ticker.ask:ticker.last)):NaN;let floating=matching?(p.side==='LONG'?px-p.entry:p.entry-px)*p.qty-(p.entry+px)*p.qty*.0009:0;$('equity').textContent=money(paper.cash+floating);$('position').textContent=p?p.side+' '+p.market+' @'+money(p.entry):'Tidak ada';$('realized').textContent=money(paper.cash-paper.initial);$('floating').textContent=p?(matching?money(floating):'Tidak tersedia (beda pair/stale)'):money(0);$('capital').value=paper.initial;
  const st=journalMetrics(paper.journal);
  $('jClosed').textContent=String(st.closed);$('jWin').textContent=st.closed?percentage(st.winRate):'—';
@@ -185,7 +210,7 @@ function exportJournalPdf(){
  const report=document.getElementById('printReport');if(report)report.remove();
  const wrapper=document.createElement('section');wrapper.id='printReport';wrapper.className='fmy-print-report';
  const rows=paper.journal.slice().sort((a,b)=>(a.at||0)-(b.at||0)).map(v=>`<tr><td>${esc(timeWIB(v.at))}</td><td>${esc(v.market)}</td><td>${esc(v.side)}</td><td>${esc(money(Number(v.entry)))}</td><td>${esc(v.exit==null?'—':money(Number(v.exit)))}</td><td>${esc(v.pnl==null?'—':money(Number(v.pnl)))}</td><td>${esc(v.status)}</td></tr>`).join('');
- wrapper.innerHTML=`<h1>FMY01 - Laporan Jurnal Paper Trading</h1><p>Dibuat: ${esc(timeWIB(Date.now()))} WIB · Sumber: perangkat/browser ini · simulasi, bukan hasil order bursa</p><div class="print-summary"><b>Closed: ${st.closed}</b><b>Wins: ${st.wins}</b><b>Losses: ${st.losses}</b><b>Break-even: ${st.zeros}</b><b>Win rate: ${st.closed?st.winRate.toFixed(2)+'%':'Belum ada'}</b><b>Net realized: ${esc(money(st.net))}</b><b>Open: ${paper.open?'1':'0'}</b></div><table><thead><tr><th>Waktu buka (WIB)</th><th>Market</th><th>Side</th><th>Entry</th><th>Exit</th><th>P&amp;L</th><th>Status</th></tr></thead><tbody>${rows||'<tr><td colspan="7">Belum ada transaksi ditutup</td></tr>'}</tbody></table><p><b>Metode:</b> win rate = closed dengan P&amp;L &gt; 0 dibagi seluruh closed. OPEN dikecualikan. P&amp;L simulasi memakai biaya model aplikasi; tidak memperhitungkan likuidasi, margin, funding, gap, atau eksekusi order nyata.</p><p><b>Peringatan:</b> satu atau beberapa transaksi tidak membuktikan profitabilitas strategi. Tidak untuk digunakan sebagai sistem perlindungan order di exchange.</p>`;
+ wrapper.innerHTML=`<h1>FMY01 - Laporan Jurnal Paper Trading</h1><p>Dibuat: ${esc(timeWIB(marketNow()))} WIB · Sumber: perangkat/browser ini · simulasi, bukan hasil order bursa</p><div class="print-summary"><b>Closed: ${st.closed}</b><b>Wins: ${st.wins}</b><b>Losses: ${st.losses}</b><b>Break-even: ${st.zeros}</b><b>Win rate: ${st.closed?st.winRate.toFixed(2)+'%':'Belum ada'}</b><b>Net realized: ${esc(money(st.net))}</b><b>Open: ${paper.open?'1':'0'}</b></div><table><thead><tr><th>Waktu buka (WIB)</th><th>Market</th><th>Side</th><th>Entry</th><th>Exit</th><th>P&amp;L</th><th>Status</th></tr></thead><tbody>${rows||'<tr><td colspan="7">Belum ada transaksi ditutup</td></tr>'}</tbody></table><p><b>Metode:</b> win rate = closed dengan P&amp;L &gt; 0 dibagi seluruh closed. OPEN dikecualikan. P&amp;L simulasi memakai biaya model aplikasi; tidak memperhitungkan likuidasi, margin, funding, gap, atau eksekusi order nyata.</p><p><b>Peringatan:</b> satu atau beberapa transaksi tidak membuktikan profitabilitas strategi. Tidak untuk digunakan sebagai sistem perlindungan order di exchange.</p>`;
  document.body.append(wrapper);
  window.print();
 }
@@ -331,8 +356,8 @@ function fmyEngineSelfTest(){
  return {ok:checks.every(x=>x[1]),details:checks.map(([k,ok])=>k+':'+(ok?'OK':'FAIL'))};
 }
 $('fetch').onclick=()=>{lastError='';load().catch(e=>{message('Gagal memuat: '+e.message,true);loading=false;$('fetch').disabled=false})};$('market').onchange=()=>{requestId++;ticker=null;tickerAt=0;bars=[];datasetKey='';clearAnalysis();confirmOK=false;confirm4h=[];updateV4();renderTicker();markPaper();load().catch(e=>message('Gagal: '+e.message,true))};$('tf').onchange=()=>{requestId++;load().catch(e=>message('Gagal: '+e.message,true))};$('backtest').onclick=backtestV4;
-for(const id of ['v4capital','v4risk','v4max'])$(id).addEventListener('input',updateV4);$('long').onclick=()=>openPaper('LONG');$('short').onclick=()=>openPaper('SHORT');$('paperRefresh').onclick=()=>refreshTicker();$('close').onclick=()=>{if(!paper.open)return alert('Tidak ada posisi terbuka');if(!activeQuote()||paper.open.market!==config().key)return alert('Muat ticker segar dari market posisi yang sama');let px=paper.open.side==='LONG'?(ticker.bid||ticker.last):(ticker.ask||ticker.last);closePaper(px);markPaper()};$('reset').onclick=()=>{if(!confirm('Hapus seluruh jurnal dan posisi paper V3?'))return;let n=Math.max(1,Number($('capital').value)||1000);paper={initial:n,cash:n,open:null,journal:[]};save();markPaper();$('paperStatus').textContent='Paper V3 direset.'};$('csvbtn').onclick=()=>$('csv').click();$('csv').onchange=async e=>{let file=e.target.files[0];if(!file)return;try{let n=normalize(parseCSV(await file.text())),cfg=config(),cut=Math.floor(Date.now()/(cfg.tf*60000))*(cfg.tf*60000);bars=n.filter(x=>x.t<cut);if(bars.length<55)throw Error('Minimal 55 candle');dataset='CSV '+file.name;datasetKey='csv';ticker=null;tickerAt=0;confirmOK=false;confirm4h=[];render();renderTicker();updateV4();message('CSV: '+bars.length+' candle; ticker live tidak tersedia. Paper baru dinonaktifkan.');$('btStatus').textContent='Jalankan backtest CSV. Verifikasi interval/sumber market.'}catch(err){message('CSV gagal: '+err.message,true)}e.target.value=''};$('exportPdf').onclick=exportJournalPdf;$('engineTest').onclick=()=>{const test=fmyEngineSelfTest();$('journalTestStatus').textContent=test.ok?'✓ Uji mesin PASS: '+test.details.join(' · '):'✗ Uji mesin GAGAL: '+test.details.join(' · ');};$('selfTest').onclick=testJournalMetrics;$('export').onclick=()=>{let h=['opened_at','market','side','entry','exit','qty','pnl','status','closed_at'],rows=paper.journal.map(p=>[new Date(p.at).toISOString(),p.market,p.side,p.entry,p.exit,p.qty,p.pnl,p.status,new Date(p.closedAt).toISOString()]),csv=[h,...rows].map(r=>r.join(',')).join('\n'),url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='FMY01_V3_paper.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
-window.addEventListener('resize',()=>{if(bars.length)draw(bars,indicators(bars))});document.addEventListener('visibilitychange',()=>{if(!document.hidden){updateHealth();if(datasetKey===config().key)refreshTicker()}});setInterval(()=>{updateHealth();if(!document.hidden&&datasetKey===config().key&&!loading){if(Date.now()-tickerAt>29000)refreshTicker();if(Date.now()-candleAt>120000)load().catch(e=>message('Refresh candle gagal: '+e.message,true))}},10000);markPaper();load().catch(e=>message('Data awal gagal: '+e.message,true));
+for(const id of ['v4capital','v4risk','v4max'])$(id).addEventListener('input',updateV4);$('long').onclick=()=>openPaper('LONG');$('short').onclick=()=>openPaper('SHORT');$('paperRefresh').onclick=()=>refreshTicker();$('close').onclick=()=>{if(!paper.open)return alert('Tidak ada posisi terbuka');if(!activeQuote()||paper.open.market!==config().key)return alert('Muat ticker segar dari market posisi yang sama');let px=paper.open.side==='LONG'?(ticker.bid||ticker.last):(ticker.ask||ticker.last);closePaper(px);markPaper()};$('reset').onclick=()=>{if(!confirm('Hapus seluruh jurnal dan posisi paper V3?'))return;let n=Math.max(1,Number($('capital').value)||1000);paper={initial:n,cash:n,open:null,journal:[]};save();markPaper();$('paperStatus').textContent='Paper V3 direset.'};$('csvbtn').onclick=()=>$('csv').click();$('csv').onchange=async e=>{let file=e.target.files[0];if(!file)return;try{let n=normalize(parseCSV(await file.text())),cfg=config(),cut=Math.floor(marketNow()/(cfg.tf*60000))*(cfg.tf*60000);bars=n.filter(x=>x.t<cut);if(bars.length<55)throw Error('Minimal 55 candle');dataset='CSV '+file.name;datasetKey='csv';ticker=null;tickerAt=0;confirmOK=false;confirm4h=[];render();renderTicker();updateV4();message('CSV: '+bars.length+' candle; ticker live tidak tersedia. Paper baru dinonaktifkan.');$('btStatus').textContent='Jalankan backtest CSV. Verifikasi interval/sumber market.'}catch(err){message('CSV gagal: '+err.message,true)}e.target.value=''};$('exportPdf').onclick=exportJournalPdf;$('engineTest').onclick=()=>{const test=fmyEngineSelfTest();$('journalTestStatus').textContent=test.ok?'✓ Uji mesin PASS: '+test.details.join(' · '):'✗ Uji mesin GAGAL: '+test.details.join(' · ');};$('selfTest').onclick=testJournalMetrics;$('export').onclick=()=>{let h=['opened_at','market','side','entry','exit','qty','pnl','status','closed_at'],rows=paper.journal.map(p=>[new Date(p.at).toISOString(),p.market,p.side,p.entry,p.exit,p.qty,p.pnl,p.status,new Date(p.closedAt).toISOString()]),csv=[h,...rows].map(r=>r.join(',')).join('\n'),url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='FMY01_V3_paper.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+window.addEventListener('resize',()=>{if(bars.length)draw(bars,indicators(bars))});document.addEventListener('visibilitychange',()=>{if(!document.hidden){updateHealth();if(datasetKey===config().key)refreshTicker()}});setInterval(()=>{updateHealth();if(!document.hidden&&datasetKey===config().key&&!loading){if(marketNow()-tickerAt>29000)refreshTicker();if(marketNow()-candleAt>120000)load().catch(e=>message('Refresh candle gagal: '+e.message,true))}},10000);markPaper();load().catch(e=>message('Data awal gagal: '+e.message,true));
 
 // FMY01 Smart Alert Bridge: no admin credentials are stored or passed via URL.
 const ALERT_MANAGER_URL='https://fmy01-market-api.nusaekanusantara.workers.dev/manage';
@@ -369,7 +394,7 @@ async function fmyFetchChunk(interval,from,to){
  return j.candles.map(x=>({t:Number(x.time),o:Number(x.open),h:Number(x.high),l:Number(x.low),c:Number(x.close),v:Number(x.volume)}));
 }
 async function fmyHistory(interval,days,progress){
- const now=Math.floor(Date.now()/3600000)*3600,earliest=now-days*86400,step=13*86400;
+ const now=Math.floor(marketNow()/3600000)*3600,earliest=now-days*86400,step=13*86400;
  const jobs=[];for(let t=earliest;t<now;t+=step)jobs.push([t,Math.min(now,t+step)]);
  let completed=0;const all=[];
  // Max two in flight, to limit API load and Cloudflare subrequests.
@@ -382,7 +407,7 @@ async function fmyHistory(interval,days,progress){
   }));
   for(const a of results){all.push(...a);completed++;progress(interval+' '+completed+'/'+jobs.length+' potongan');}
  }
- const closedAt=Math.floor(Date.now()/(interval==='1h'?3600000:14400000))*(interval==='1h'?3600000:14400000);
+ const closedAt=Math.floor(marketNow()/(interval==='1h'?3600000:14400000))*(interval==='1h'?3600000:14400000);
  const normalized=normalize(all).filter(x=>x.t<closedAt);
  if(normalized.length<150)throw Error('Candle historis terlalu sedikit untuk pengujian');
  const ms=interval==='1h'?3600000:14400000;
@@ -409,7 +434,7 @@ async function fmyRunHistory(){
   const tbody=$('histResults');tbody.innerHTML=all.map(x=>fmyHistRow(x.development,'70% development')+fmyHistRow(x.validation,'30% OOS')).join('');
   const c=all[2].validation,calibration=fmyScoreCalibration(c.outcomes);
   $('histCalibration').textContent='C — out-of-sample, skor aturan: '+calibration.map(x=>x.label+': '+x.n+' closed, '+(x.winRate==null?'—':x.winRate.toFixed(1)+'%')+' win').join(' | ')+'. Angka kecil tidak mengkalibrasi probabilitas profit.';
-  histReport={days,asof:Date.now(),from:h1[0].t,to:h1.at(-1).t,split:cutoff,candles1h:h1.length,candles4h:h4.length,fee,slip,risk,all,calibration};
+  histReport={days,asof:marketNow(),from:h1[0].t,to:h1.at(-1).t,split:cutoff,candles1h:h1.length,candles4h:h4.length,fee,slip,risk,all,calibration};
   $('histPdf').disabled=false;
   status.textContent='✓ Validasi selesai · '+h1.length+' candle 1H + '+h4.length+' candle 4H · 70/30; hasil OOS strategi C: '+c.n+' closed, win '+percentage(c.winRate)+'. '+(c.n<100?'⚠ Sampel validasi C kurang dari 100 closed trade, belum layak klaim akurasi.':'Periksa drawdown dan biaya sebelum keputusan.')+' Funding, margin & likuidasi belum dimodelkan.';
  }catch(e){status.textContent='Gagal validasi historis: '+e.message+'. Worker yang terpasang mungkin belum mendukung /history; dashboard lama tetap aman.'}
@@ -452,7 +477,7 @@ $('histPdf').onclick=fmyHistoryReportPdf;
   const trace={};const w=(why,score=0,candidate='WAIT',regime='—')=>({trace,side:'WAIT',why,score,candidate,regime});
   if(h15.length<60||h1.length<85||h4.length<60)return w('Data candle tertutup tidak cukup');
   const last15=h15.at(-1),cut=last15.t+900000;
-  if(Date.now()-cut>40*60000)return w('Candle 15M sudah basi; refresh data');
+  if(marketNow()-cut>40*60000)return w('Candle 15M sudah basi; refresh data');
   const a1=h1.filter(b=>b.t+3600000<=cut),a4=h4.filter(b=>b.t+14400000<=cut);
   if(a1.length<85||a4.length<60)return w('Konfirmasi 1H/4H tertutup tidak tersedia');
   if(cut-(a1.at(-1).t+3600000)>70*60000||cut-(a4.at(-1).t+14400000)>270*60000)return w('Data 1H/4H tidak segar');
@@ -481,9 +506,9 @@ $('histPdf').onclick=fmyHistoryReportPdf;
   const id=side+':'+last15.t+':'+entry.toFixed(2);
   return {trace,side,candidate:side,score,regime,entry,sl,tp,rr:2,at:cut,id,why:'Setup 1H + konfirmasi 4H + trigger 15M; LIMIT pullback; pemeriksaan pivot S/R sederhana.'};
  }
- function scanSlot(t=Date.now()){return Math.floor((t-20000)/(15*60000))} // 20s after each candle boundary
+ function scanSlot(t=marketNow()){return Math.floor((t-20000)/(15*60000))} // 20s after each candle boundary
  function autoUi(){
-  const now=Date.now(),fmtTime=t=>t?time(t)+' WIB':'Belum ada';
+  const now=marketNow(),fmtTime=t=>t?time(t)+' WIB':'Belum ada';
   const effective=!autoOn?'OFF':document.hidden?'PAUSED':fetchBusy?'ANALYZING':autoPhase==='ERROR'?'ERROR':autoLastOk&&now-autoLastOk>25*60000?'STALE':autoLastOk?'MONITORING':'MENUNGGU';
   msg('v5AutoStatus',({OFF:'OFF — DIJEDA',PAUSED:'PAUSED — TAB TIDAK AKTIF',ANALYZING:'ANALYZING — SEDANG MEMBACA',ERROR:'ERROR — PERIKSA KONEKSI',STALE:'STALE — DATA TERLAMBAT',MONITORING:'MONITORING — AKTIF LOKAL',MENUNGGU:'MENUNGGU PEMERIKSAAN'})[effective]);
   msg('v5AutoLast',fmtTime(autoLastOk));
@@ -495,7 +520,7 @@ $('histPdf').onclick=fmyHistoryReportPdf;
  }
  async function autoTick(force=false){
   autoUi();if(!autoOn||document.hidden||fetchBusy)return;
-  const slot=scanSlot(),now=Date.now();
+  const slot=scanSlot(),now=marketNow();
   if(!force&&(autoCandleSlot===slot||now-autoLastAttempt<30000))return;
   // When there is no loaded 1H/4H data, use existing regular dashboard reload rather than pretending server monitoring.
   if(config().key!=='futures:PF_XBTUSD'||config().tf!==60||datasetKey!==config().key||!confirmOK){
@@ -529,7 +554,7 @@ $('histPdf').onclick=fmyHistoryReportPdf;
  }
  function reconcile(){
   const o=ledger.order;if(!o)return;
-  if(o.status==='PENDING'&&Date.now()>=o.expires){ledger.history.push({...o,status:'EXPIRED',closedAt:Date.now()});ledger.order=null;save5();display();return}
+  if(o.status==='PENDING'&&marketNow()>=o.expires){ledger.history.push({...o,status:'EXPIRED',closedAt:marketNow()});ledger.order=null;save5();display();return}
   if(!quoteOK()||!tickerAt||tickerAt<=o.lastSeen )return;
   const ask=Number(ticker.ask),bid=Number(ticker.bid);if(!Number.isFinite(ask)||!Number.isFinite(bid)||ask<=0||bid<=0)return;
   o.lastSeen=tickerAt;
@@ -543,17 +568,17 @@ $('histPdf').onclick=fmyHistoryReportPdf;
   save5();display();
  }
  async function evaluate(){
-  if(fetchBusy)return;fetchBusy=true;autoPhase='ANALYZING';autoError='';autoLastAttempt=Date.now();autoUi();
+  if(fetchBusy)return;fetchBusy=true;autoPhase='ANALYZING';autoError='';autoLastAttempt=marketNow();autoUi();
   try{
    if(config().key!=='futures:PF_XBTUSD'||config().tf!==60||datasetKey!==config().key||!confirmOK)throw Error('Pilih Futures PF_XBTUSD dan timeframe 1H; muat data terlebih dahulu');
    const j=await liveFutures('15m'),raw=j.candles||[];
    const q=normalize(raw.map(x=>({t:Number(x.time)<1e12?Number(x.time)*1000:Number(x.time),o:Number(x.open),h:Number(x.high),l:Number(x.low),c:Number(x.close),v:Number(x.volume)})));
-   const fifteen=q.filter(x=>x.t+900000<=Date.now()-10000);
+   const fifteen=q.filter(x=>x.t+900000<=marketNow()-10000);
    if(fifteen.length<60)throw Error('Candle 15M kurang dari 60');
-   proposal=makeDecision(fifteen,bars,confirm4h);sourceStamp=Date.now();lastMarketKey=config().key;
+   proposal=makeDecision(fifteen,bars,confirm4h);sourceStamp=marketNow();lastMarketKey=config().key;
    msg('v5Decision',proposal.side);msg('v5Score',proposal.score+'% · bukan peluang menang');msg('v5Regime',proposal.regime);msg('v5Trigger',time(fifteen.at(-1).t+900000)+' WIB');
    msg('v5Why',proposal.why);msg('v5Entry',fmt(proposal.entry));msg('v5SL',fmt(proposal.sl));msg('v5TP',fmt(proposal.tp));msg('v5RR',proposal.rr?'1 : '+proposal.rr:'—');
-   lastEvaluation=Date.now();autoLastOk=lastEvaluation;autoPhase='MONITORING';autoCandleSlot=scanSlot();
+   lastEvaluation=marketNow();autoLastOk=lastEvaluation;autoPhase='MONITORING';autoCandleSlot=scanSlot();
   }catch(err){proposal=null;autoPhase='ERROR';autoError=String(err.message||err);autoCandleSlot=-1;msg('v5Decision','WAIT');msg('v5Score','—');msg('v5Regime','—');msg('v5Trigger','—');msg('v5Why','Tidak siap: '+err.message);msg('v5Entry','—');msg('v5SL','—');msg('v5TP','—');msg('v5RR','—');}
   finally{fetchBusy=false;autoUi();refresh52()}
  }
@@ -561,16 +586,16 @@ $('histPdf').onclick=fmyHistoryReportPdf;
   if(ledger.order)return alert('Sudah ada order V5 PENDING/OPEN');
   if(typeof paper!=='undefined'&&paper.open)return alert('Masih ada posisi legacy V4.4 OPEN. Tutup posisi simulasi lama dahulu sebelum menguji V5.');
   if(!proposal||!['LONG','SHORT'].includes(proposal.side)||!Number.isFinite(proposal.entry))return alert('Belum ada setup 15M yang layak: WAIT');
-  if(Date.now()-lastEvaluation>120000||!quoteOK())return alert('Data analisis / ticker tidak segar. Analisis ulang.');
+  if(marketNow()-lastEvaluation>120000||!quoteOK())return alert('Data analisis / ticker tidak segar. Analisis ulang.');
   if(ledger.history.some(x=>x.id===proposal.id))return alert('Setup candle ini sudah pernah dibuat menjadi order');
   const risk=Math.min(.005,Math.max(.001,(Number(el('paperRisk').value)||.5)/100));
   const qty=Math.min(ledger.cash*risk/(Math.abs(proposal.entry-proposal.sl)+2*proposal.entry*.0009),ledger.cash/proposal.entry);
   if(!(qty>0))return alert('Saldo atau ukuran posisi tidak valid');
   if(!confirm('Buat simulasi '+proposal.side+' LIMIT '+fmt(proposal.entry)+'? Order akan PENDING, tidak langsung OPEN.'))return;
-  const now=Date.now();ledger.order={id:proposal.id,market:'futures:PF_XBTUSD',side:proposal.side,status:'PENDING',entry:proposal.entry,sl:proposal.sl,tp:proposal.tp,qty,score:proposal.score,created:now,expires:now+2*3600000,lastSeen:tickerAt||0,fill:null,exit:null,pnl:null};save5();display();
+  const now=marketNow();ledger.order={id:proposal.id,market:'futures:PF_XBTUSD',side:proposal.side,status:'PENDING',entry:proposal.entry,sl:proposal.sl,tp:proposal.tp,qty,score:proposal.score,created:now,expires:now+2*3600000,lastSeen:tickerAt||0,fill:null,exit:null,pnl:null};save5();display();
  }
- function cancel(){const o=ledger.order;if(!o||o.status!=='PENDING')return alert('Tidak ada order PENDING');if(!confirm('Batalkan pending order V5?'))return;ledger.history.push({...o,status:'CANCELLED',closedAt:Date.now()});ledger.order=null;save5();display()}
- function close(){const o=ledger.order;if(!o||o.status!=='OPEN')return alert('Tidak ada posisi V5 OPEN');if(!quoteOK())return alert('Ticker tidak segar');if(!confirm('Tutup paper OPEN secara manual?'))return;settle(o,o.side==='LONG'?ticker.bid:ticker.ask,'MANUAL',Date.now())}
+ function cancel(){const o=ledger.order;if(!o||o.status!=='PENDING')return alert('Tidak ada order PENDING');if(!confirm('Batalkan pending order V5?'))return;ledger.history.push({...o,status:'CANCELLED',closedAt:marketNow()});ledger.order=null;save5();display()}
+ function close(){const o=ledger.order;if(!o||o.status!=='OPEN')return alert('Tidak ada posisi V5 OPEN');if(!quoteOK())return alert('Ticker tidak segar');if(!confirm('Tutup paper OPEN secara manual?'))return;settle(o,o.side==='LONG'?ticker.bid:ticker.ask,'MANUAL',marketNow())}
  function exportRows(){return ledger.history.map(x=>[new Date(x.created).toISOString(),x.id,x.market,x.side,x.status,x.entry,x.fill??'',x.sl,x.tp,x.exit??'',x.qty,x.pnl??'',x.score,x.closedAt?new Date(x.closedAt).toISOString():''])}
  const headers=['created','id','market','side','status','planned_entry','actual_fill','sl','tp','exit','qty','pnl_after_cost','confidence','closed_at'];
  function csv(){const lines=[headers,...exportRows()].map(a=>a.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(','));const u=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv'}));const a=document.createElement('a');a.href=u;a.download='FMY01_V5_RC1_PAPER_JOURNAL.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),3000)}
@@ -578,7 +603,7 @@ $('histPdf').onclick=fmyHistoryReportPdf;
   const rows=ledger.history.filter(x=>x.status.startsWith('CLOSED'));const wins=rows.filter(x=>x.pnl>0).length,net=rows.reduce((n,x)=>n+x.pnl,0);
   const escape=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
   document.getElementById('v5Print')?.remove();const wrap=document.createElement('section');wrap.id='v5Print';wrap.className='fmy-print-report';
-  wrap.innerHTML='<h1>FMY01 V5 RC2 — Jurnal Paper Order</h1><p>Dicetak '+escape(time(Date.now()))+' WIB · Lokal/browser · BUKAN transaksi bursa</p><p>Closed '+rows.length+' · Win '+wins+' · Win rate '+(rows.length?(100*wins/rows.length).toFixed(2)+'%':'—')+' · Net P&L '+escape(fmt(net))+' · Pending/Open '+(ledger.order?ledger.order.status:'NONE')+'</p><table><thead><tr><th>Waktu</th><th>Side</th><th>Entry rencana</th><th>Fill</th><th>Exit</th><th>P&amp;L</th><th>Status</th></tr></thead><tbody>'+ledger.history.map(x=>'<tr>'+[time(x.created),x.side,fmt(x.entry),fmt(x.fill),fmt(x.exit),fmt(x.pnl),x.status].map(v=>'<td>'+escape(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table><p>Entry LIMIT disimulasikan dari snapshot ticker sewaktu tab aktif. Tick hilang, slippage saat gap, funding, likuidasi dan perilaku matching engine bursa tidak dimodelkan. Confidence adalah skor aturan, bukan win probability. Hasil tidak dapat dipakai sebagai klaim profit.</p>';
+  wrap.innerHTML='<h1>FMY01 V5 RC2 — Jurnal Paper Order</h1><p>Dicetak '+escape(time(marketNow()))+' WIB · Lokal/browser · BUKAN transaksi bursa</p><p>Closed '+rows.length+' · Win '+wins+' · Win rate '+(rows.length?(100*wins/rows.length).toFixed(2)+'%':'—')+' · Net P&L '+escape(fmt(net))+' · Pending/Open '+(ledger.order?ledger.order.status:'NONE')+'</p><table><thead><tr><th>Waktu</th><th>Side</th><th>Entry rencana</th><th>Fill</th><th>Exit</th><th>P&amp;L</th><th>Status</th></tr></thead><tbody>'+ledger.history.map(x=>'<tr>'+[time(x.created),x.side,fmt(x.entry),fmt(x.fill),fmt(x.exit),fmt(x.pnl),x.status].map(v=>'<td>'+escape(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table><p>Entry LIMIT disimulasikan dari snapshot ticker sewaktu tab aktif. Tick hilang, slippage saat gap, funding, likuidasi dan perilaku matching engine bursa tidak dimodelkan. Confidence adalah skor aturan, bukan win probability. Hasil tidak dapat dipakai sebagai klaim profit.</p>';
   document.body.append(wrap);window.print();
  }
  function test(){
@@ -589,7 +614,7 @@ $('histPdf').onclick=fmyHistoryReportPdf;
  const levels52={Entry:'entry',TP:'tp',SL:'sl'};
  function ready52(){
   const p=proposal;
-  if(!p||!['LONG','SHORT'].includes(p.side)||fetchBusy||!quoteOK()||lastMarketKey!==config().key||Date.now()-lastEvaluation>120000||Date.now()<lastEvaluation||!Number.isFinite(p.at)||Date.now()<p.at||Date.now()>=p.at+900000)return false;
+  if(!p||!['LONG','SHORT'].includes(p.side)||fetchBusy||!quoteOK()||lastMarketKey!==config().key||marketNow()-lastEvaluation>120000||marketNow()<lastEvaluation||!Number.isFinite(p.at)||marketNow()<p.at||marketNow()>=p.at+900000)return false;
   const [a,b,c]=[p.entry,p.tp,p.sl].map(v=>Number.isFinite(v)&&v>0?Number(v.toFixed(2)):NaN);
   return p.side==='LONG'?b>a&&a>c:b<a&&a<c;
  }
@@ -649,7 +674,7 @@ $('histPdf').onclick=fmyHistoryReportPdf;
    let r;try{r=await fetch(url,{cache:'no-store',signal:ctl.signal})}finally{clearTimeout(timer)}
    if(!r.ok)throw Error('HTTP '+r.status);
    const d=await r.json();if(!d.ok)throw Error(d.error||'Server error');
-   const isFresh=d.dataFresh===true&&!d.lastError&&Number.isFinite(d.lastGood)&&Math.abs(Date.now()-d.lastGood)<12*60000&&Math.abs(Date.now()-d.lastScan)<25*60000;
+   const isFresh=d.dataFresh===true&&!d.lastError&&Number.isFinite(d.lastGood)&&Math.abs(marketNow()-d.lastGood)<12*60000&&Math.abs(marketNow()-d.lastScan)<25*60000;
    $('v5SrvStatus').textContent=!d.scanEnabled?'SCAN OFF':!isFresh?'DATA BELUM VALID':'V5.1 · SERVER AKTIF';
    $('v5SrvLast').textContent=fmt(d.lastScan);
    $('v5SrvSignal').textContent=!isFresh?'—':(d.signal||'WAIT')+(Number.isFinite(d.score)?' · '+d.score+'% skor aturan':'');
@@ -681,4 +706,5 @@ $('histPdf').onclick=fmyHistoryReportPdf;
  select(location.hash.slice(1),false);
 })();
 </script></body></html>
+
 
